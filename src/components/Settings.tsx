@@ -4,6 +4,7 @@ import { useI18n } from '../i18n'
 import { LangSwitch } from './LangSwitch'
 import { notifyEnabled, notifySupported, setNotify } from '../lib/notify'
 import { playIncoming, setSound, soundEnabled, unlockAudio } from '../lib/sound'
+import { ghostOn, setGhost } from '../lib/seen'
 
 type Theme = 'light' | 'dark' | 'auto'
 
@@ -34,6 +35,7 @@ export function Settings({ onClose, onLogout }: { onClose: () => void; onLogout:
   const [notif, setNotif] = useState(notifyEnabled)
   const [denied, setDenied] = useState(false)
   const [sound, setSoundState] = useState(soundEnabled)
+  const [ghost, setGhostState] = useState(ghostOn)
   const ref = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -100,6 +102,25 @@ export function Settings({ onClose, onLogout }: { onClose: () => void; onLogout:
           </button>
         </div>
       </div>
+      <div className="setting">
+        <span>{t('ghost')}</span>
+        <div className="seg">
+          {[true, false].map((on) => (
+            <button
+              key={String(on)}
+              className={ghost === on ? 'on' : ''}
+              aria-pressed={ghost === on}
+              onClick={() => {
+                setGhost(on)
+                setGhostState(on)
+              }}
+            >
+              {t(on ? 'notify.on' : 'notify.off')}
+            </button>
+          ))}
+        </div>
+      </div>
+      <p className="muted setting-note">{t('ghost.note')}</p>
       {notifySupported() && (
         <div className="setting">
           <span>{t('notify')}</span>

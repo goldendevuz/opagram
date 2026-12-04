@@ -216,6 +216,10 @@ export class DemoBackend implements Backend {
     )
   }
 
+  async after(chatId: string, id: number, limit: number) {
+    return (this.msgs.get(chatId) ?? []).filter((m) => m.id > id).slice(-limit)
+  }
+
   async readUpTo(chatId: string, maxId: number) {
     this.readIn.set(chatId, Math.max(this.readIn.get(chatId) ?? 0, maxId))
     const p = people.find((x) => x.id === chatId)

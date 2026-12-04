@@ -367,6 +367,13 @@ export class TelegramBackend implements Backend {
     if (entity) await this.client.deleteMessages(entity, ids, { revoke: true })
   }
 
+  async after(chatId: string, id: number, limit: number): Promise<{ id: number; out: boolean }[]> {
+    const entity = this.entities.get(chatId)
+    if (!entity) throw new Error('no chat')
+    const list = await this.client.getMessages(entity, { limit, minId: id })
+    return [...list].map((m: any) => ({ id: m.id, out: !!m.out }))
+  }
+
   async readUpTo(chatId: string, maxId: number): Promise<void> {
     try {
       let entity = this.entities.get(chatId)

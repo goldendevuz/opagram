@@ -28,6 +28,8 @@ export interface Chat {
   muted: boolean
   readInboxMaxId: number
   readOutboxMaxId: number
+  /** Seen on this device only (never sent to Telegram); see lib/seen.ts. */
+  seenId?: number
   username?: string
   presence?: Presence
   bot?: boolean
@@ -89,6 +91,8 @@ export interface Backend {
   edit(chatId: string, id: number, text: string): Promise<Msg>
   remove(chatId: string, ids: number[]): Promise<void>
   readUpTo(chatId: string, maxId: number): Promise<void>
+  /** The newest `limit` messages after id, only what is needed to count unread. */
+  after(chatId: string, id: number, limit: number): Promise<{ id: number; out: boolean }[]>
   setTyping(chatId: string): Promise<void>
   resolve(username: string): Promise<Chat | undefined>
   /** Everything beyond the first page of chats (can be large). */

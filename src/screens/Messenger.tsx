@@ -10,10 +10,18 @@ import { Ticks } from '../components/Bubble'
 import { askNotifyOnce, notify } from '../lib/notify'
 import { playInChat, playIncoming, unlockAudio } from '../lib/sound'
 import { searchKey } from '../lib/translit'
+import { afterRead, ghostOn, markSeen, marks, needsRecount, recount, saveMark, see, seenUpTo, withSeen } from '../lib/seen'
 
 interface Props {
   backend: Backend
   onLogout: () => void
+}
+
+const PROBE = 100
+
+const applyMarks = (list: Chat[]) => {
+  const all = marks()
+  return list.map((c) => withSeen(c, all[c.id]))
 }
 
 const sortChats = (list: Chat[]) =>
@@ -29,27 +37,49 @@ export function Messenger({ backend, onLogout }: Props) {
   const [settings, setSettings] = useState(false)
   const [typing, setTyping] = useState<Record<string, number>>({})
   const [found, setFound] = useState<Chat[]>([])
-  const [menu, setMenu] = useState<{ chat: Chat; x: number; y: number } | null>(null)
+  // without a chat the menu is about all of them
+  const [menu, setMenu] = useState<{ chat?: Chat; x: number; y: number } | null>(null)
   const activeRef = useRef<string | null>(null)
   const chatsRef = useRef<Chat[]>([])
   activeRef.current = activeId
   chatsRef.current = chats
 
   useEffect(() => {
+    let alive = true
+    // unread chats where an earlier reply or a local mark may lower the count; one at a time to stay under flood limits
+    const refine = async (list: Chat[]) => {
+      for (const c of sortChats(list.filter(needsRecount)).slice(0, 40)) {
+        if (!alive) return
+        try {
+          const next = recount(c, await backend.after(c.id, seenUpTo(c), PROBE), PROBE)
+          setChats((p) => p.map((x) => (x.id === c.id && x.previewId === c.previewId ? { ...x, unread: next.unread, seenId: next.seenId } : x)))
+        } catch {
+          return // offline or flood-limited: the server counts stay
+        }
+        await new Promise((r) => setTimeout(r, 200))
+      }
+    }
     backend.dialogs().then((d) => {
-      setChats(d)
+      const first = applyMarks(d)
+      setChats(first)
       setLoaded(true)
       // the first page shows up fast; the rest of the chats arrive in the background
       backend
         .moreDialogs()
-        .then((all) =>
+        .then((all) => {
+          const shown = new Set(first.map((c) => c.id))
+          const rest = applyMarks(all.filter((c) => !shown.has(c.id)))
           setChats((cur) => {
             const have = new Set(cur.map((c) => c.id))
-            return [...cur, ...all.filter((c) => !have.has(c.id))]
-          }),
-        )
-        .catch(() => undefined)
+            return [...cur, ...rest.filter((c) => !have.has(c.id))]
+          })
+          return refine([...first, ...rest])
+        })
+        .catch(() => refine(first))
     })
+    return () => {
+      alive = false
+    }
   }, [backend])
 
   // sound and notification permission both need a user gesture first
@@ -81,24 +111,23 @@ export function Messenger({ backend, onLogout }: Props) {
           notify(known.title, m.text || t(`media.${m.media ?? 'other'}` as Key), () => setActiveId(m.chatId))
         }
         if (isCurrentActive && !m.out && m.id > 0) {
-          backend.readUpTo(m.chatId, m.id).catch(() => undefined)
+          markSeen(backend, m.chatId, m.id)
         }
         setChats((prev) => {
           const i = prev.findIndex((c) => c.id === m.chatId)
-          if (i === -1) return chat ? [{ ...chat, unread: m.out || isCurrentActive ? 0 : 1, readInboxMaxId: isCurrentActive ? m.id : chat.readInboxMaxId }] : prev
+          if (i === -1) {
+            if (!chat) return prev
+            const added = withSeen({ ...chat, unread: m.out ? 0 : 1 }, marks()[chat.id])
+            return [isCurrentActive ? afterRead(added, m.id, 0) : added, ...prev]
+          }
           const c = prev[i]
           const next = [...prev]
-          const unread = m.out || isCurrentActive ? (isCurrentActive ? 0 : c.unread) : c.unread + 1
-          next[i] = {
-            ...c,
-            previewText: m.text,
-            previewMedia: m.media,
-            previewOut: m.out,
-            previewId: m.id,
-            date: m.date,
-            unread,
-            readInboxMaxId: isCurrentActive && !m.out ? Math.max(c.readInboxMaxId, m.id) : c.readInboxMaxId,
-          }
+          let row: Chat = { ...c, previewText: m.text, previewMedia: m.media, previewOut: m.out, previewId: m.id, date: m.date }
+          // a message of mine, sent from any app, means the chat was read
+          if (m.out) row = { ...see(row, m.id), unread: 0 }
+          else if (isCurrentActive) row = afterRead(row, m.id, 0)
+          else row.unread = c.unread + 1
+          next[i] = row
           return next
         })
       }),
@@ -115,6 +144,8 @@ export function Messenger({ backend, onLogout }: Props) {
             p.map((c) => {
               if (c.id !== u.chatId) return c
               const newMax = Math.max(c.readInboxMaxId, u.maxId)
+              // the server still counts what this device already saw
+              if ((c.seenId ?? 0) > u.maxId) return { ...c, readInboxMaxId: newMax }
               const unread = typeof u.stillUnread === 'number' ? u.stillUnread : newMax >= c.previewId ? 0 : Math.max(0, c.unread - 1)
               return { ...c, readInboxMaxId: newMax, unread }
             }),
@@ -137,9 +168,9 @@ export function Messenger({ backend, onLogout }: Props) {
       setFound([])
       const c = chatsRef.current.find((x) => x.id === id)
       if (c && c.unread > 0) {
-        const upTo = Math.max(c.previewId, c.readInboxMaxId)
-        if (upTo > 0) backend.readUpTo(c.id, upTo).catch(() => undefined)
-        setChats((p) => p.map((x) => (x.id === id ? { ...x, unread: 0, readInboxMaxId: Math.max(x.readInboxMaxId, upTo) } : x)))
+        const upTo = Math.max(c.previewId, seenUpTo(c))
+        if (upTo > 0) markSeen(backend, c.id, upTo)
+        setChats((p) => p.map((x) => (x.id === id ? afterRead(x, upTo, 0) : x)))
       }
     },
     [backend],
@@ -147,11 +178,18 @@ export function Messenger({ backend, onLogout }: Props) {
 
   const markRead = useCallback(
     async (c: Chat) => {
-      if (c.previewId > 0) await backend.readUpTo(c.id, c.previewId).catch(() => undefined)
-      setChats((p) => p.map((x) => (x.id === c.id ? { ...x, unread: 0, readInboxMaxId: Math.max(x.readInboxMaxId, x.previewId) } : x)))
+      if (c.previewId > 0) await markSeen(backend, c.id, c.previewId)
+      setChats((p) => p.map((x) => (x.id === c.id ? afterRead(x, x.previewId, 0) : x)))
     },
     [backend],
   )
+
+  /** Clears the badge here without telling anyone. */
+  const markHere = (list: Chat[]) => {
+    list.forEach((c) => saveMark(c.id, c.previewId))
+    const ids = new Set(list.map((c) => c.id))
+    setChats((p) => p.map((x) => (ids.has(x.id) ? { ...see(x, x.previewId), unread: 0 } : x)))
+  }
 
   const markAllRead = async () => {
     for (const c of chatsRef.current.filter((x) => x.unread > 0)) {
@@ -176,9 +214,9 @@ export function Messenger({ backend, onLogout }: Props) {
       if (document.hidden || !activeRef.current) return
       const target = chatsRef.current.find((c) => c.id === activeRef.current)
       if (target && target.unread > 0) {
-        const upTo = Math.max(target.previewId, target.readInboxMaxId)
-        if (upTo > 0) backend.readUpTo(target.id, upTo).catch(() => undefined)
-        setChats((p) => p.map((c) => (c.id === target.id ? { ...c, unread: 0, readInboxMaxId: Math.max(c.readInboxMaxId, upTo) } : c)))
+        const upTo = Math.max(target.previewId, seenUpTo(target))
+        if (upTo > 0) markSeen(backend, target.id, upTo)
+        setChats((p) => p.map((c) => (c.id === target.id ? afterRead(c, upTo, 0) : c)))
       }
     }
     document.addEventListener('visibilitychange', onVis)
@@ -193,9 +231,8 @@ export function Messenger({ backend, onLogout }: Props) {
     setChats((prev) =>
       prev.map((c) => {
         if (c.id !== chatId) return c
-        const newMax = Math.max(c.readInboxMaxId, maxId)
-        const unread = newMax >= c.previewId ? 0 : typeof count === 'number' ? Math.max(0, c.unread - count) : 0
-        return { ...c, readInboxMaxId: newMax, unread }
+        const unread = Math.max(seenUpTo(c), maxId) >= c.previewId ? 0 : typeof count === 'number' ? Math.max(0, c.unread - count) : 0
+        return afterRead(c, maxId, unread)
       }),
     )
   }, [])
@@ -271,7 +308,17 @@ export function Messenger({ backend, onLogout }: Props) {
               {allUnread > 0 && <b>{allUnread > 99 ? '99+' : allUnread}</b>}
             </button>
             {allUnread > 0 && (
-              <button className="icon-btn read-all" onClick={markAllRead} title={t('markAllRead')} aria-label={t('markAllRead')}>
+              <button
+                className="icon-btn read-all"
+                onClick={(e) => {
+                  if (ghostOn()) return markHere(chatsRef.current.filter((x) => x.unread > 0))
+                  const box = e.currentTarget.getBoundingClientRect()
+                  setMenu({ x: box.left - 180, y: box.bottom + 6 })
+                }}
+                onPointerDown={(e) => e.stopPropagation()}
+                title={t('markAllRead')}
+                aria-label={t('markAllRead')}
+              >
                 <svg viewBox="0 0 24 24" width="22" height="22">
                   <path fill="currentColor" d="m2 12.5 1.4-1.4 3.6 3.6L16.6 5.1 18 6.5 7 17.5Zm7.4 0 1.4-1.4 2.2 2.2L22.6 3.7 24 5.1 13 16.1Z" />
                 </svg>
@@ -329,7 +376,7 @@ export function Messenger({ backend, onLogout }: Props) {
         {menu && (
           <motion.div
             className="ctx"
-            style={{ left: Math.min(menu.x, window.innerWidth - 230), top: Math.min(menu.y, window.innerHeight - 70) }}
+            style={{ left: Math.max(8, Math.min(menu.x, window.innerWidth - 270)), top: Math.min(menu.y, window.innerHeight - 120) }}
             initial={{ opacity: 0, scale: 0.9 }}
             animate={{ opacity: 1, scale: 1 }}
             exit={{ opacity: 0, scale: 0.9 }}
@@ -338,12 +385,23 @@ export function Messenger({ backend, onLogout }: Props) {
           >
             <button
               onClick={() => {
-                markRead(menu.chat)
+                markHere(menu.chat ? [menu.chat] : chatsRef.current.filter((x) => x.unread > 0))
                 setMenu(null)
               }}
             >
-              {t('markRead')}
+              {t(menu.chat ? 'markLocal' : 'markAllLocal')}
             </button>
+            {!ghostOn() && (
+              <button
+                onClick={() => {
+                  if (menu.chat) markRead(menu.chat)
+                  else markAllRead()
+                  setMenu(null)
+                }}
+              >
+                {t(menu.chat ? 'markRead' : 'markAllRead')}
+              </button>
+            )}
           </motion.div>
         )}
       </AnimatePresence>

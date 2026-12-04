@@ -5,6 +5,7 @@ import { useI18n, type Key } from '../i18n'
 import { Avatar } from './Avatar'
 import { Bubble } from './Bubble'
 import { playSend } from '../lib/sound'
+import { markSeen, seenUpTo } from '../lib/seen'
 
 interface Props {
   backend: Backend
@@ -55,6 +56,8 @@ export function ChatView({ backend, chat, typing, onBack, onRead }: Props) {
   const fileInput = useRef<HTMLInputElement>(null)
   const stick = useRef(true)
   const readMax = useRef(chat.readInboxMaxId)
+  const floor = useRef(0)
+  floor.current = seenUpTo(chat)
   const seenMax = useRef(0)
   const msgsRef = useRef<Msg[]>([])
   msgsRef.current = msgs
@@ -81,9 +84,9 @@ export function ChatView({ backend, chat, typing, onBack, onRead }: Props) {
       const execute = () => {
         if (document.hidden || seenMax.current <= readMax.current) return
         const upTo = seenMax.current
-        const count = msgsRef.current.filter((m) => !m.out && m.id > readMax.current && m.id <= upTo).length
+        const count = msgsRef.current.filter((m) => !m.out && m.id > Math.max(readMax.current, floor.current) && m.id <= upTo).length
         readMax.current = upTo
-        backend.readUpTo(chat.id, upTo).catch(() => undefined)
+        markSeen(backend, chat.id, upTo)
         onRead(chat.id, upTo, count)
       }
       if (immediate) execute()
@@ -100,7 +103,7 @@ export function ChatView({ backend, chat, typing, onBack, onRead }: Props) {
       setMsgs(h)
       setMore(h.length >= 30)
       setHasNewer(newer)
-      const first = h.find((m) => !m.out && m.id > chat.readInboxMaxId)
+      const first = h.find((m) => !m.out && m.id > seenUpTo(chat))
       setDividerId(first && h.some((m) => m.id < first.id) ? first.id : null)
       stick.current = !first && !newer
       setReady(true)
@@ -113,10 +116,10 @@ export function ChatView({ backend, chat, typing, onBack, onRead }: Props) {
       }
     }
     backend.history(chat.id).then(async (h) => {
-      const unseen = chat.unread > 0 && chat.readInboxMaxId > 0 && !h.some((m) => m.id <= chat.readInboxMaxId)
+      const unseen = chat.unread > 0 && seenUpTo(chat) > 0 && !h.some((m) => m.id <= seenUpTo(chat))
       // more unread messages than one page: open at the first unread one, like the official app
       if (unseen) {
-        const around = await backend.around(chat.id, chat.readInboxMaxId)
+        const around = await backend.around(chat.id, seenUpTo(chat))
         if (around.length) return show(around, true)
       }
       show(h, false)

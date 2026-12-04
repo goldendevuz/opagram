@@ -1601,7 +1601,7 @@ button {
 .ctx {
   position: fixed;
   z-index: 60;
-  width: 210px;
+  width: 262px;
   padding: 6px;
   border-radius: 20px;
   background: var(--glass-strong);
@@ -1731,3 +1731,5 @@ button {
 .link-btn:hover {
   color: var(--ink);
 }
+
+.setting-note { font-size: 12px; line-height: 1.4; margin-top: -4px; max-width: 34ch; }

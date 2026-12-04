@@ -97,6 +97,10 @@ const uz = {
   'hide': 'Yashirish',
   'markRead': 'Oʻqilgan deb belgilash',
   'markAllRead': 'Hammasini oʻqilgan qilish',
+  'ghost': 'Maxfiy oʻqish',
+  'ghost.note': 'Chat ochilsa ham suhbatdoshga “oʻqildi” yuborilmaydi. Onlayn holatingiz koʻrinishi mumkin.',
+  'markLocal': 'Faqat menda oʻqilgan',
+  'markAllLocal': 'Hammasi: faqat menda oʻqilgan',
 }
 
 type Dict = typeof uz
@@ -195,6 +199,10 @@ const ru: Dict = {
   'hide': 'Скрыть',
   'markRead': 'Прочитано',
   'markAllRead': 'Прочитать все',
+  'ghost': 'Скрытое чтение',
+  'ghost.note': 'Открытый чат не помечается прочитанным у собеседника. Статус «в сети» может быть виден.',
+  'markLocal': 'Прочитано только у меня',
+  'markAllLocal': 'Всё: прочитано только у меня',
 }
 
 const en: Dict = {
@@ -291,6 +299,10 @@ const en: Dict = {
   'hide': 'Hide',
   'markRead': 'Mark as read',
   'markAllRead': 'Mark all as read',
+  'ghost': 'Private reading',
+  'ghost.note': 'Opening a chat sends no read receipt. Your online status may still show.',
+  'markLocal': 'Mark read just for me',
+  'markAllLocal': 'All: mark read just for me',
 }
 
 const DICTS: Record<Lang, Dict> = { uz, ru, en }

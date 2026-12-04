@@ -5,6 +5,7 @@ import { loadSecrets, saveSecrets, wipeSecrets } from './secure'
 import { TelegramBackend } from './backend/telegram'
 import { DemoBackend } from './backend/demo'
 import { useI18n } from './i18n'
+import { forgetSeen } from './lib/seen'
 import { Auth, type Step } from './screens/Auth'
 import { Messenger } from './screens/Messenger'
 import { Aurora } from './components/Aurora'
@@ -59,6 +60,7 @@ export function App() {
   const logout = async () => {
     await backend?.logout()
     await wipeSecrets()
+    forgetSeen()
     setBackend(null)
     setKeys(null)
     setStage('keys')
