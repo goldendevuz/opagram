@@ -6,7 +6,7 @@ import { transformWithOxc } from 'vite'
 // the server's Node cannot run TypeScript itself; vite is already here to strip the types
 const source = readFileSync(new URL('../src/lib/seen.ts', import.meta.url), 'utf8')
 const { code } = await transformWithOxc(source, 'seen.ts')
-const { afterRead, markSeen, needsRecount, recount, saveMark, marks, seenUpTo, setGhost, withSeen } = await import(`data:text/javascript,${encodeURIComponent(code)}`)
+const { afterRead, markSeen, needsRecount, recount, recountQueue, saveMark, marks, seenUpTo, setGhost, withSeen } = await import(`data:text/javascript,${encodeURIComponent(code)}`)
 
 const mem = new Map()
 globalThis.localStorage = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, v), removeItem: (k) => mem.delete(k) }
@@ -43,4 +43,17 @@ test('ghost mode sends no receipt and keeps the server position', async () => {
   assert.deepEqual([sent.length, afterRead(chat(), 100, 0).readInboxMaxId], [1, 100])
   saveMark('a', 10)
   assert.equal(marks().a, 100)
+})
+
+test('a chat marked up to its newest message stays read after a reload, whatever the server counts', () => {
+  assert.equal(withSeen(chat({ unread: 3, readInboxMaxId: 100 }), 100).unread, 0)
+  assert.equal(withSeen(chat({ unread: 3, readInboxMaxId: 120 }), 100).unread, 0)
+})
+
+test('chats marked here are always recounted, however many other unread chats come first', () => {
+  const others = Array.from({ length: 60 }, (_, i) => chat({ id: `o${i}` }))
+  const marked = Array.from({ length: 50 }, (_, i) => withSeen(chat({ id: `m${i}`, previewId: 120 }), 100))
+  const queue = recountQueue([...others, ...marked])
+  assert.equal(queue.filter((c) => c.id.startsWith('m')).length, 50)
+  assert.equal(recountQueue(others).length, 40)
 })

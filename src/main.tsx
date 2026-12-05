@@ -13,6 +13,10 @@ try {
   /* default theme stays */
 }
 
+// a new version takes over in the background; without a reload the old screen would keep running
+const worker = navigator.serviceWorker
+if (worker?.controller) worker.addEventListener('controllerchange', () => location.reload(), { once: true })
+
 // the browser's own right-click menu makes the app feel like a web page; keep it only for text fields and message text
 document.addEventListener('contextmenu', (e) => {
   if (!(e.target as Element).closest('input, textarea, .text')) e.preventDefault()

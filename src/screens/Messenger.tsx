@@ -10,7 +10,7 @@ import { Ticks } from '../components/Bubble'
 import { askNotifyOnce, notify } from '../lib/notify'
 import { playInChat, playIncoming, unlockAudio } from '../lib/sound'
 import { searchKey } from '../lib/translit'
-import { afterRead, ghostOn, markSeen, marks, needsRecount, recount, saveMark, see, seenUpTo, withSeen } from '../lib/seen'
+import { afterRead, ghostOn, markHere, markSeen, marks, recount, recountQueue, see, seenUpTo, withSeen } from '../lib/seen'
 
 interface Props {
   backend: Backend
@@ -37,8 +37,8 @@ export function Messenger({ backend, onLogout }: Props) {
   const [settings, setSettings] = useState(false)
   const [typing, setTyping] = useState<Record<string, number>>({})
   const [found, setFound] = useState<Chat[]>([])
-  // without a chat the menu is about all of them
-  const [menu, setMenu] = useState<{ chat?: Chat; x: number; y: number } | null>(null)
+  const [menu, setMenu] = useState<{ chat: Chat; x: number; y: number } | null>(null)
+  const readAllAt = useRef(0)
   const activeRef = useRef<string | null>(null)
   const chatsRef = useRef<Chat[]>([])
   activeRef.current = activeId
@@ -48,11 +48,12 @@ export function Messenger({ backend, onLogout }: Props) {
     let alive = true
     // unread chats where an earlier reply or a local mark may lower the count; one at a time to stay under flood limits
     const refine = async (list: Chat[]) => {
-      for (const c of sortChats(list.filter(needsRecount)).slice(0, 40)) {
+      for (const c of recountQueue(sortChats(list))) {
         if (!alive) return
         try {
           const next = recount(c, await backend.after(c.id, seenUpTo(c), PROBE), PROBE)
-          setChats((p) => p.map((x) => (x.id === c.id && x.previewId === c.previewId ? { ...x, unread: next.unread, seenId: next.seenId } : x)))
+          // a chat read or marked while we were asking keeps what it has now
+          setChats((p) => p.map((x) => (x.id === c.id && x.previewId === c.previewId && seenUpTo(x) === seenUpTo(c) ? { ...x, unread: next.unread, seenId: next.seenId } : x)))
         } catch {
           return // offline or flood-limited: the server counts stay
         }
@@ -68,12 +69,13 @@ export function Messenger({ backend, onLogout }: Props) {
         .moreDialogs()
         .then((all) => {
           const shown = new Set(first.map((c) => c.id))
-          const rest = applyMarks(all.filter((c) => !shown.has(c.id)))
+          // "read all" may have been pressed while these were still on their way
+          const rest = applyMarks(all.filter((c) => !shown.has(c.id))).map((c) => (c.unread > 0 && c.date <= readAllAt.current ? markHere(c) : c))
           setChats((cur) => {
             const have = new Set(cur.map((c) => c.id))
             return [...cur, ...rest.filter((c) => !have.has(c.id))]
           })
-          return refine([...first, ...rest])
+          return refine(applyMarks([...first, ...rest]))
         })
         .catch(() => refine(first))
     })
@@ -184,18 +186,10 @@ export function Messenger({ backend, onLogout }: Props) {
     [backend],
   )
 
-  /** Clears the badge here without telling anyone. */
-  const markHere = (list: Chat[]) => {
-    list.forEach((c) => saveMark(c.id, c.previewId))
-    const ids = new Set(list.map((c) => c.id))
-    setChats((p) => p.map((x) => (ids.has(x.id) ? { ...see(x, x.previewId), unread: 0 } : x)))
-  }
-
-  const markAllRead = async () => {
-    for (const c of chatsRef.current.filter((x) => x.unread > 0)) {
-      await markRead(c)
-      await new Promise((r) => setTimeout(r, 120))
-    }
+  /** Clears the badges here without telling Telegram anything. */
+  const readHere = (list: Chat[]) => {
+    const done = new Map(list.map((c) => [c.id, markHere(c)]))
+    setChats((p) => p.map((x) => (done.has(x.id) ? { ...x, unread: 0, seenId: done.get(x.id)!.seenId } : x)))
   }
 
   useEffect(() => {
@@ -310,12 +304,10 @@ export function Messenger({ backend, onLogout }: Props) {
             {allUnread > 0 && (
               <button
                 className="icon-btn read-all"
-                onClick={(e) => {
-                  if (ghostOn()) return markHere(chatsRef.current.filter((x) => x.unread > 0))
-                  const box = e.currentTarget.getBoundingClientRect()
-                  setMenu({ x: box.left - 180, y: box.bottom + 6 })
+                onClick={() => {
+                  readAllAt.current = Math.floor(Date.now() / 1000)
+                  readHere(chatsRef.current.filter((x) => x.unread > 0))
                 }}
-                onPointerDown={(e) => e.stopPropagation()}
                 title={t('markAllRead')}
                 aria-label={t('markAllRead')}
               >
@@ -385,21 +377,20 @@ export function Messenger({ backend, onLogout }: Props) {
           >
             <button
               onClick={() => {
-                markHere(menu.chat ? [menu.chat] : chatsRef.current.filter((x) => x.unread > 0))
+                readHere([menu.chat])
                 setMenu(null)
               }}
             >
-              {t(menu.chat ? 'markLocal' : 'markAllLocal')}
+              {t('markLocal')}
             </button>
             {!ghostOn() && (
               <button
                 onClick={() => {
-                  if (menu.chat) markRead(menu.chat)
-                  else markAllRead()
+                  markRead(menu.chat)
                   setMenu(null)
                 }}
               >
-                {t(menu.chat ? 'markRead' : 'markAllRead')}
+                {t('markRead')}
               </button>
             )}
           </motion.div>

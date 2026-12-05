@@ -16,7 +16,18 @@ export function see(c: Chat, id: number): Chat {
 }
 
 /** A freshly loaded chat: apply this device's mark, and count my own last message as read. */
-export const withSeen = (c: Chat, mark = 0) => see(c, Math.max(mark, c.previewOut ? c.previewId : 0))
+export function withSeen(c: Chat, mark = 0): Chat {
+  const upTo = Math.max(mark, c.previewOut ? c.previewId : 0)
+  const seen = see(c, upTo)
+  // marked up to the newest message: nothing is unread, even if the server position is there already and it still counts
+  return c.previewId > 0 && upTo >= c.previewId && seen.unread > 0 ? { ...seen, unread: 0 } : seen
+}
+
+/** Clears the badge on this device only, and remembers it. */
+export function markHere(c: Chat): Chat {
+  saveMark(c.id, c.previewId)
+  return { ...see(c, c.previewId), unread: 0 }
+}
 
 /** Recounts unread from the (newest `limit`) messages that follow seenUpTo(c). */
 export function recount(c: Chat, page: { id: number; out: boolean }[], limit: number): Chat {
@@ -30,6 +41,13 @@ export function recount(c: Chat, page: { id: number; out: boolean }[], limit: nu
 
 /** Chats worth asking the server about: unread, and either marked here or replyable. */
 export const needsRecount = (c: Chat) => c.unread > 0 && c.previewId > seenUpTo(c) && (c.kind !== 'channel' || (c.seenId ?? 0) > c.readInboxMaxId)
+
+/** Chats marked here are never skipped; the others are limited to keep the requests few. */
+export function recountQueue(list: Chat[], limit = 40): Chat[] {
+  const need = list.filter(needsRecount)
+  const marked = need.filter((c) => (c.seenId ?? 0) > c.readInboxMaxId)
+  return [...marked, ...need.filter((c) => !marked.includes(c)).slice(0, Math.max(0, limit - marked.length))]
+}
 
 function stored(key: string): string | null {
   try {
